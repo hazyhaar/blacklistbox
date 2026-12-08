@@ -19,7 +19,7 @@ func fabriqueUsage(tb testing.TB) contrat.FabriqueUsage {
 	return f
 }
 
-// corpusSSE1Mio génère un flux SSE déterministe d'environ 1 Mio (PROVENANCE-DONNEES-001).
+// corpusSSE1Mio génère un flux SSE déterministe d'environ 1 Mio.
 var corpusSSE1Mio = sync.OnceValue(func() []byte {
 	const cible = 1 << 20
 	rng := rand.New(rand.NewPCG(20261203, 2))

@@ -24,14 +24,14 @@ while [ "$#" -gt 0 ]; do
 done
 `
 
-func fauxAskuser(t *testing.T, corps string) string {
+func fauxFormulaire(t *testing.T, corps string) string {
 	t.Helper()
-	chemin := filepath.Join(t.TempDir(), "faux-askuser")
+	chemin := filepath.Join(t.TempDir(), "faux-formulaire")
 	if err := os.WriteFile(chemin, []byte("#!/bin/sh\n"+corps), 0o700); err != nil {
-		t.Fatalf("ecriture faux askuser : %v", err)
+		t.Fatalf("ecriture faux formulaire : %v", err)
 	}
 	if err := os.Chmod(chemin, 0o700); err != nil {
-		t.Fatalf("chmod faux askuser : %v", err)
+		t.Fatalf("chmod faux formulaire : %v", err)
 	}
 	return chemin
 }
@@ -86,9 +86,9 @@ func TestTermesSaisirSignal(t *testing.T) {
 	t.Parallel()
 	exigerBinaire(t)
 	etatDir := etatNeuf(t)
-	script := fauxAskuser(t, extraireChemin+"printf '%s\\n' 'secret-s1' > \"$chemin\"\nprintf 'PRET\\n'\nsleep 30\n")
+	script := fauxFormulaire(t, extraireChemin+"printf '%s\\n' 'secret-s1' > \"$chemin\"\nprintf 'PRET\\n'\nsleep 30\n")
 
-	cmd := exec.Command(binPath, "termes", "saisir", "--etat", etatDir, "--libelle", "s1", "--askuser", script)
+	cmd := exec.Command(binPath, "termes", "saisir", "--etat", etatDir, "--libelle", "s1", "--formulaire", script)
 	g := &guetteur{pret: make(chan struct{})}
 	var stderr bytes.Buffer
 	cmd.Stdout = g
@@ -133,7 +133,7 @@ func TestTermesSaisirReliquats(t *testing.T) {
 	t.Parallel()
 	exigerBinaire(t)
 	etatDir := etatNeuf(t)
-	script := fauxAskuser(t, extraireChemin+"printf '%s\\n' 'terme-s2' > \"$chemin\"\n")
+	script := fauxFormulaire(t, extraireChemin+"printf '%s\\n' 'terme-s2' > \"$chemin\"\n")
 
 	ancien := filepath.Join(etatDir, "saisie-0000000000000000")
 	vivant := filepath.Join(etatDir, "saisie-"+strconv.Itoa(os.Getpid())+"-0000000000000000")
@@ -143,7 +143,7 @@ func TestTermesSaisirReliquats(t *testing.T) {
 		}
 	}
 
-	code, _, stderr := executerCmd(t, nil, "termes", "saisir", "--etat", etatDir, "--libelle", "s2", "--askuser", script)
+	code, _, stderr := executerCmd(t, nil, "termes", "saisir", "--etat", etatDir, "--libelle", "s2", "--formulaire", script)
 	if code != 0 {
 		t.Fatalf("termes saisir : code=%d stderr=%q", code, stderr)
 	}

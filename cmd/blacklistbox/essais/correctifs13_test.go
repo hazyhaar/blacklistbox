@@ -214,12 +214,12 @@ func TestLot13_MagasinEtSceller(t *testing.T) {
 		ok11(t, os.WriteFile(fAjout, []byte("SecretNouveauOnze\n"), 0o600))
 		fCSV := filepath.Join(tmp, "termes.csv")
 		ok11(t, os.WriteFile(fCSV, []byte("nom,secret\nalice,SecretImportOnze\n"), 0o600))
-		ask := fauxAskuser(t, extraireChemin+"printf 'SecretSaisieOnze\\n' > \"$chemin\"\n")
+		ask := fauxFormulaire(t, extraireChemin+"printf 'SecretSaisieOnze\\n' > \"$chemin\"\n")
 
 		temoin := nouvelEtat10(t)
 		cmd11(t, 0, "", "", "termes", "ajouter", "--etat", temoin, "--libelle", "ancien-c11", "--fichier", fAjout)
 		cmd11(t, 0, "", "", "termes", "importer", "--etat", temoin, "--fichier", fCSV, "--format", "csv", "--colonne", "secret", "--prefixe", "imp11")
-		cmd11(t, 0, "", "", "termes", "saisir", "--etat", temoin, "--libelle", "saisie-c11", "--askuser", ask)
+		cmd11(t, 0, "", "", "termes", "saisir", "--etat", temoin, "--libelle", "saisie-c11", "--formulaire", ask)
 		cmd11(t, 0, "", "", "termes", "retirer", "--etat", temoin, "--libelle", "ancien-c11")
 
 		l1 := []byte(clair11(cle10, "ancien-c11", "secret ancien onze"))
@@ -237,7 +237,7 @@ func TestLot13_MagasinEtSceller(t *testing.T) {
 				return []string{"termes", "retirer", "--etat", d, "--libelle", "ancien-c11"}
 			}},
 			{"saisir", func(d string) []string {
-				return []string{"termes", "saisir", "--etat", d, "--libelle", "saisie-c11", "--askuser", ask}
+				return []string{"termes", "saisir", "--etat", d, "--libelle", "saisie-c11", "--formulaire", ask}
 			}},
 		} {
 			t.Run(tc.nom, func(t *testing.T) {

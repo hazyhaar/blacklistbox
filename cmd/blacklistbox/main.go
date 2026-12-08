@@ -2,7 +2,7 @@
 //
 // Un terme n'entre ni par argument ni par variable d'environnement : il passe
 // par un fichier de saisie (termes ajouter, importer) ou par le formulaire
-// askuser (termes saisir). Les refus sortent sur la sortie d'erreur, sous le
+// de saisie (termes saisir). Les refus sortent sur la sortie d'erreur, sous le
 // nom du refus, avec le code 2.
 package main
 

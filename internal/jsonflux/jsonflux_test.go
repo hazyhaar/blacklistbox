@@ -49,7 +49,7 @@ func (p *puitsNul) FinDeChamp() {
 	p.champs++
 }
 
-// corpus1Mio génère un corpus JSON déterministe d'environ 1 Mio (PROVENANCE-DONNEES-001).
+// corpus1Mio génère un corpus JSON déterministe d'environ 1 Mio.
 var corpus1Mio = sync.OnceValue(func() []byte {
 	const cible = 1 << 20
 	rng := rand.New(rand.NewPCG(20261203, 1))

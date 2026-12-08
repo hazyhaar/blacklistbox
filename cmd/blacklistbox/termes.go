@@ -42,7 +42,7 @@ const aideTermes = `usage : blacklistbox termes <sous-commande> [drapeaux]
 Sous-commandes :
   ajouter   ajoute un terme lu dans un fichier (--etat, --libelle, --fichier)
   importer  importe une liste (--etat, --fichier, --prefixe, --format, --colonne)
-  saisir    saisit un terme ou une liste au formulaire (--etat, --libelle ou --prefixe)
+  saisir    saisit un terme ou une liste au formulaire (--etat, --libelle ou --prefixe, --formulaire)
   lister    affiche les libellés et longueurs (--etat)
   retirer   retire un libellé (--etat, --libelle)
   sceller   convertit un ancien fichier termes en fichier scellé (--etat) ;
@@ -271,7 +271,7 @@ func termesSaisir(args []string, entree io.Reader, sortie, erreur io.Writer) int
 	prefixe := d.String("prefixe", "", "préfixe des libellés d'une liste saisie")
 	format := d.String("format", "lignes", "lignes ou csv (avec --prefixe)")
 	colonne := d.String("colonne", "", "en-tête CSV des termes (avec --prefixe)")
-	askuser := d.String("askuser", "", "binaire du formulaire ; défaut : askuser du PATH")
+	formulaire := d.String("formulaire", "", "programme du formulaire de saisie, requis")
 	if code, fini := analyser(d, args, erreur); fini {
 		return code
 	}
@@ -297,7 +297,7 @@ func termesSaisir(args []string, entree io.Reader, sortie, erreur io.Writer) int
 	if err != nil {
 		return rendre(erreur, err)
 	}
-	bin, err := resoudreFormulaire(*askuser)
+	bin, err := resoudreFormulaire(*formulaire)
 	if err != nil {
 		return rendre(erreur, err)
 	}
@@ -529,15 +529,11 @@ func saisieOrpheline(nom string) bool {
 	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }
 
-func resoudreFormulaire(askuser string) (string, error) {
-	if askuser != "" {
-		return askuser, nil
-	}
-	p, err := exec.LookPath("askuser")
-	if err != nil {
+func resoudreFormulaire(programme string) (string, error) {
+	if programme == "" {
 		return "", contrat.ErrFormulaireIndisponible
 	}
-	return p, nil
+	return programme, nil
 }
 
 // errFormulaireInterrompu signale qu'un SIGINT ou SIGTERM a tué le formulaire

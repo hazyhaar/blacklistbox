@@ -52,10 +52,10 @@ func TestDurcissementD2LienSymboliqueSaisie(t *testing.T) {
 	if err := os.Symlink(cible, lien); err != nil {
 		t.Fatalf("création du lien : %v", err)
 	}
-	script := fauxAskuser(t, extraireChemin+"printf '%s\\n' 'terme-durcissement' > \"$chemin\"\n")
+	script := fauxFormulaire(t, extraireChemin+"printf '%s\\n' 'terme-durcissement' > \"$chemin\"\n")
 
 	code, _, stderr := executerCmd(t, nil, "termes", "saisir",
-		"--etat", etatDir, "--libelle", "durcissement", "--askuser", script)
+		"--etat", etatDir, "--libelle", "durcissement", "--formulaire", script)
 	if code != 0 {
 		t.Fatalf("termes saisir : code=%d stderr=%q", code, stderr)
 	}

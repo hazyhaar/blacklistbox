@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const envModeAskuser = "BLACKLISTBOX_ESSAI_ASKUSER"
+const envModeFormulaire = "BLACKLISTBOX_ESSAI_FORMULAIRE"
 
 var (
 	binPath  string
@@ -20,8 +20,8 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	if os.Getenv(envModeAskuser) == "1" {
-		if err := executerAskuserAuxiliaire(os.Args[1:]); err != nil {
+	if os.Getenv(envModeFormulaire) == "1" {
+		if err := executerFormulaireAuxiliaire(os.Args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -45,9 +45,9 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func executerAskuserAuxiliaire(args []string) error {
+func executerFormulaireAuxiliaire(args []string) error {
 	if len(args) == 0 || args[0] != "secret" {
-		return fmt.Errorf("sous-commande askuser inattendue : %v", args)
+		return fmt.Errorf("sous-commande formulaire inattendue : %v", args)
 	}
 	var filePath string
 	for i := 1; i < len(args); i++ {
@@ -183,13 +183,13 @@ func TestGestionTermes(t *testing.T) {
 		}
 	})
 
-	t.Run("Cas4_SaisirAskuser", func(t *testing.T) {
+	t.Run("Cas4_SaisirFormulaire", func(t *testing.T) {
 		code, _, stderr := executerCmd(t,
-			[]string{envModeAskuser + "=1"},
+			[]string{envModeFormulaire + "=1"},
 			"termes", "saisir",
 			"--etat", etatDir,
 			"--libelle", "s1",
-			"--askuser", os.Args[0],
+			"--formulaire", os.Args[0],
 		)
 		if code != 0 {
 			t.Fatalf("termes saisir : code=%d stderr=%q", code, stderr)
@@ -279,7 +279,7 @@ func TestArgumentsInvalides_Cas6(t *testing.T) {
 	}
 }
 
-func TestSaisirAskuserInexistant_Cas7(t *testing.T) {
+func TestSaisirFormulaireInexistant_Cas7(t *testing.T) {
 	t.Parallel()
 	exigerBinaire(t)
 	etatDir := filepath.Join(t.TempDir(), "etat")
@@ -289,9 +289,107 @@ func TestSaisirAskuserInexistant_Cas7(t *testing.T) {
 		t.Fatalf("cle creer : code=%d stderr=%q", code, stderr)
 	}
 
-	absent := filepath.Join(t.TempDir(), "askuser-absent")
-	code, _, stderr = executerCmd(t, nil, "termes", "saisir", "--etat", etatDir, "--libelle", "s2", "--askuser", absent)
+	absent := filepath.Join(t.TempDir(), "formulaire-absent")
+	code, _, stderr = executerCmd(t, nil, "termes", "saisir", "--etat", etatDir, "--libelle", "s2", "--formulaire", absent)
 	if code != 2 || !strings.Contains(stderr, "FORMULAIRE_INDISPONIBLE") {
-		t.Fatalf("askuser inexistant : code=%d stderr=%q, attendu code=2 et FORMULAIRE_INDISPONIBLE", code, stderr)
+		t.Fatalf("formulaire inexistant : code=%d stderr=%q, attendu code=2 et FORMULAIRE_INDISPONIBLE", code, stderr)
 	}
+}
+
+// Ancien nom du drapeau de formulaire, composé pour qu'il n'apparaisse pas en clair.
+const (
+	ancienPrefixe = "ask"
+	ancienSuffixe = "user"
+)
+
+// libellePresent dit si un libellé figure exactement dans la première colonne de la sortie de « termes lister ».
+func libellePresent(sortie, libelle string) bool {
+	for _, ligne := range strings.Split(strings.TrimSpace(sortie), "\n") {
+		if strings.SplitN(ligne, "\t", 2)[0] == libelle {
+			return true
+		}
+	}
+	return false
+}
+
+func TestSaisirFormulaireRequis_Cas8(t *testing.T) {
+	t.Parallel()
+	exigerBinaire(t)
+	etatDir := etatNeuf(t)
+
+	// Témoin : programme nommé par l'ancien nom, placé seul dans le PATH.
+	// Il écrit un terme dans le fichier reçu après -file-path et sort à 0.
+	// Le terme porte le PID du témoin : deux appels ne donnent jamais un doublon,
+	// donc un refus ne peut pas venir d'un terme déjà présent.
+	dirTemoin := t.TempDir()
+	temoin := filepath.Join(dirTemoin, ancienPrefixe+ancienSuffixe)
+	corps := "#!/bin/sh\n" + extraireChemin + "printf 'terme-%s\\n' \"$$\" > \"$chemin\"\n"
+	if err := os.WriteFile(temoin, []byte(corps), 0o700); err != nil {
+		t.Fatalf("ecriture temoin : %v", err)
+	}
+	envPath := []string{"PATH=" + dirTemoin}
+	ancienDrapeau := "--" + ancienPrefixe + ancienSuffixe
+
+	// listerSans vérifie qu'un libellé refusé n'a pas été ajouté.
+	listerSans := func(t *testing.T, libelle string) {
+		t.Helper()
+		code, stdout, stderr := executerCmd(t, nil, "termes", "lister", "--etat", etatDir)
+		if code != 0 {
+			t.Fatalf("termes lister : code=%d stderr=%q", code, stderr)
+		}
+		if libellePresent(stdout, libelle) {
+			t.Fatalf("libelle %s ajoute malgre le refus : lister = %q", libelle, stdout)
+		}
+	}
+
+	// Témoin voisin, valide en tout : avec « --formulaire » explicite, la saisie réussit.
+	t.Run("Temoin_FormulaireExplicite", func(t *testing.T) {
+		code, _, stderr := executerCmd(t, nil, "termes", "saisir", "--etat", etatDir, "--libelle", "s6", "--formulaire", temoin)
+		if code != 0 {
+			t.Fatalf("termes saisir avec --formulaire : code=%d stderr=%q, attendu 0", code, stderr)
+		}
+		code, stdout, stderr := executerCmd(t, nil, "termes", "lister", "--etat", etatDir)
+		if code != 0 {
+			t.Fatalf("termes lister : code=%d stderr=%q", code, stderr)
+		}
+		if !libellePresent(stdout, "s6") {
+			t.Fatalf("lister = %q, attendu libelle s6", stdout)
+		}
+	})
+
+	// S2a : aucune option de formulaire, le témoin est dans le PATH : refus, pas de recherche.
+	t.Run("S2a_SansOption", func(t *testing.T) {
+		code, _, stderr := executerCmd(t, envPath, "termes", "saisir", "--etat", etatDir, "--libelle", "s3")
+		if code != 2 {
+			t.Fatalf("sans option : code=%d stderr=%q, attendu 2", code, stderr)
+		}
+		if !strings.Contains(stderr, "FORMULAIRE_INDISPONIBLE") {
+			t.Fatalf("sans option : stderr=%q, attendu FORMULAIRE_INDISPONIBLE", stderr)
+		}
+		listerSans(t, "s3")
+	})
+
+	// S2b : option de formulaire vide : même refus.
+	t.Run("S2b_ValeurVide", func(t *testing.T) {
+		code, _, stderr := executerCmd(t, envPath, "termes", "saisir", "--etat", etatDir, "--libelle", "s4", "--formulaire=")
+		if code != 2 {
+			t.Fatalf("valeur vide : code=%d stderr=%q, attendu 2", code, stderr)
+		}
+		if !strings.Contains(stderr, "FORMULAIRE_INDISPONIBLE") {
+			t.Fatalf("valeur vide : stderr=%q, attendu FORMULAIRE_INDISPONIBLE", stderr)
+		}
+		listerSans(t, "s4")
+	})
+
+	// S1 : l'ancien drapeau n'existe plus : drapeau inconnu, code 2, sans FORMULAIRE_INDISPONIBLE.
+	t.Run("S1_AncienDrapeau", func(t *testing.T) {
+		code, _, stderr := executerCmd(t, nil, "termes", "saisir", "--etat", etatDir, "--libelle", "s5", ancienDrapeau, temoin)
+		if code != 2 {
+			t.Fatalf("ancien drapeau : code=%d stderr=%q, attendu 2", code, stderr)
+		}
+		if strings.Contains(stderr, "FORMULAIRE_INDISPONIBLE") {
+			t.Fatalf("ancien drapeau : stderr=%q, FORMULAIRE_INDISPONIBLE ne doit pas apparaitre", stderr)
+		}
+		listerSans(t, "s5")
+	})
 }

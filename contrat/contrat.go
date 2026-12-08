@@ -42,6 +42,9 @@ type Cles struct {
 	Base         uint64 // impaire
 }
 
+// CleMagasin : sous-clé qui scelle le fichier du magasin (AES-256-GCM).
+type CleMagasin [32]byte
+
 // Entree : ce que le magasin garde d'un terme.
 type Entree struct {
 	Libelle   Libelle
@@ -180,6 +183,13 @@ type Alerteur interface {
 	Fermer() error // attend les commandes en cours
 }
 
+// EtatAlerteur : compteurs d'un Alerteur, lus par l'exécutable pour sa page de
+// compteurs. Pertes : lignes non mises en file ; Echecs : bip ou commande en échec.
+type EtatAlerteur interface {
+	Pertes() int64
+	Echecs() int64
+}
+
 type Horloge interface{ Maintenant() time.Time }
 
 // DependancesRelais : ce que l exécutable remet au relais (internal/relais.Nouveau).
@@ -194,7 +204,22 @@ type DependancesRelais struct {
 	Journal             Journal
 	Alerteur            Alerteur
 	Horloge             Horloge
+	// RetenueOctets[i] : mode du fournisseur i. 0 ou indice absent : le relais transmet
+	// puis alerte. Plus de 0 : il retient le corps de requête jusqu'à ce nombre d'octets,
+	// l'examine en entier et refuse la requête si un terme est trouvé.
+	RetenueOctets []int64
+	// RetenuesSimultanees : requêtes retenues en même temps, au plus ; 0 vaut 4.
+	RetenuesSimultanees int
 }
+
+// Motifs de refus du mode bloquant, écrits dans la réponse et dans la ligne d'appel.
+const (
+	MotifTermeDetecte       = "TERME_DETECTE"        // 403 : terme trouvé avant transmission
+	MotifCorpsTropGrand     = "CORPS_TROP_GRAND"     // 413 : corps plus long que la retenue
+	MotifCorpsNonExaminable = "CORPS_NON_EXAMINABLE" // 415 : corps que l'examen ne couvre pas en entier
+	MotifCorpsIncomplet     = "CORPS_INCOMPLET"      // 400 : lecture du corps client interrompue
+	MotifRetenueSaturee     = "RETENUE_SATUREE"      // 503 : trop de requêtes retenues à la fois
+)
 
 // OptionsSaisie : lecture d une saisie de termes (internal/termes).
 // Format "lignes" ou "csv" ; Colonne : en-tête CSV cherché sans casse ;
@@ -242,6 +267,20 @@ type FabriqueMagasin interface {
 type FabriqueCle interface { // internal/cle
 	Creer(chemin string) error
 	Ouvrir(chemin string) SourceCle
+}
+
+// DeriveurMagasin : dérive de la clé maîtresse la sous-clé du magasin ; réalisé
+// par la Fabrique du paquet empreinte.
+type DeriveurMagasin interface { // internal/empreinte
+	DeriverMagasin(maitresse *[CleOctets]byte) CleMagasin
+}
+
+// OuvreurMagasinScelle : magasin dont le fichier est scellé sous une CleMagasin ;
+// réalisé par la Fabrique du paquet magasin. Un fichier scellé qui ne s'ouvre pas
+// sous cette clé rend ErrMagasinCorrompu, comme un fichier présent sans la marque
+// du scellement : fichier vide ou de l'ancien format en clair.
+type OuvreurMagasinScelle interface { // internal/magasin
+	OuvrirScelle(chemin string, cle *CleMagasin) (Magasin, error)
 }
 type FabriqueSorties interface { // internal/sorties
 	OuvrirJournal(chemin string) (Journal, error)

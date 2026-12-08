@@ -60,6 +60,12 @@ func nouvelAlerteur(c contrat.ConfigAlerte) *alerteur {
 	return a
 }
 
+// Pertes rend le nombre de lignes non mises en file.
+func (a *alerteur) Pertes() int64 { return a.pertes.Load() }
+
+// Echecs rend le nombre de bips ou de commandes en échec.
+func (a *alerteur) Echecs() int64 { return a.echecs.Load() }
+
 // Alerter copie l dans la file sans bloquer ; une ligne refusée est comptée comme perte.
 func (a *alerteur) Alerter(l *contrat.LigneAppel) {
 	copie := *l

@@ -46,8 +46,8 @@ const (
 )
 
 // Fabrique : ses méthodes sont posées par le code du paquet.
-// Ouvrir ne réclame pas d'acquittement : la campagne bb-lot2-v2 n'en a observé
-// aucun sur 6.14, cn_msg.ack valant 0 ou 1 alors que les événements arrivent.
+// Ouvrir ne réclame pas d'acquittement : il n'en a été observé aucun sur un
+// noyau 6.14, cn_msg.ack valant 0 ou 1 alors que les événements arrivent.
 func (Fabrique) Ouvrir() (contrat.SourceEvenements, error) {
 	fd, err := syscall.Socket(syscall.AF_NETLINK, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, syscall.NETLINK_CONNECTOR)
 	if err != nil {

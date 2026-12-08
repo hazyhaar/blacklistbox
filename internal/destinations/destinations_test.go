@@ -247,8 +247,6 @@ func TestComposerRefus(t *testing.T) {
 	}
 }
 
-// Adaptation de la politique d'adresses du paquet egressgate du projet REDTEAM
-// (forbiddenDialIP et AllowsDialIP).
 func TestControleDial(t *testing.T) {
 	t.Parallel()
 	fab := fabrique(t)

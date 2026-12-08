@@ -74,7 +74,7 @@ func (Fabrique) NouvelIndex(entrees []contrat.Entree, base uint64, fabrique func
 	}
 
 	// Charge au plus 1/16 : la sonde se termine dès la première case libre dans la
-	// quasi-totalité des cas, ce qui évite les branches imprévisibles (mesuré : 1/2 -> 1/16 = x3,6).
+	// quasi-totalité des cas, ce qui évite les branches imprévisibles.
 	taille := 2
 	for taille < 16*valables {
 		taille <<= 1

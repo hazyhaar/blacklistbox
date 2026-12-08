@@ -21,8 +21,6 @@ var (
 	sautsHop = [...]string{"Connection", "Keep-Alive", "TE", "Trailer", "Transfer-Encoding", "Upgrade"}
 	// sautsRequete : en-têtes retirés seulement de la requête sortante.
 	sautsRequete = [...]string{"Accept-Encoding", contrat.EnTeteProjet, contrat.EnTeteAppel, contrat.EnTeteAppelParent}
-	// entetesBlacklistbox : en-têtes examinés comme champs et retirés avant transmission.
-	entetesBlacklistbox = [...]string{contrat.EnTeteProjet, contrat.EnTeteAppel, contrat.EnTeteAppelParent}
 
 	tamponsCopie = sync.Pool{New: func() any {
 		b := make([]byte, tailleCopie)
@@ -35,24 +33,34 @@ var (
 
 // Nouveau rend le relais. Les dépendances sont celles que l'exécutable remet.
 func (Fabrique) Nouveau(d contrat.DependancesRelais) http.Handler {
-	return &relais{d: d}
+	h := &relais{d: d}
+	h.initialiserRetenues()
+	return h
 }
 
 type relais struct {
-	d contrat.DependancesRelais
+	d       contrat.DependancesRelais
+	jetons  chan struct{}
+	tampons chan *[]byte
 }
 
 // echange : état d'une requête, jamais réutilisé d'une requête à l'autre.
 type echange struct {
-	d         contrat.DependancesRelais
-	r         *http.Request
-	idx       contrat.Index
-	norm      contrat.Normaliseur
-	cherch    contrat.Chercheur
-	corps     *corpsSortant
-	usage     contrat.LecteurUsage
-	octetsRep int64
-	ligne     contrat.LigneAppel
+	d            contrat.DependancesRelais
+	r            *http.Request
+	idx          contrat.Index
+	norm         contrat.Normaliseur
+	cherch       contrat.Chercheur
+	normBrut     contrat.Normaliseur
+	cherchBrut   contrat.Chercheur
+	depliage     *depli
+	corps        *corpsSortant
+	ret          retenue
+	usage        contrat.LecteurUsage
+	octetsRep    int64
+	ligne        contrat.LigneAppel
+	bloquant     bool
+	tamponExamen [512]byte
 }
 
 func (h *relais) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -86,11 +94,34 @@ func (h *relais) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e.ligne.Fournisseur = h.d.Aiguillage.Fournisseur(i).Nom
+	e.bloquant = i < len(h.d.RetenueOctets) && h.d.RetenueOctets[i] > 0
+
+	ret, code, motif := h.commencerRetenue(e, i)
+	if code != 0 {
+		e.refuser(w, code, motif)
+		e.finir()
+		return
+	}
+	if ret != nil {
+		defer ret.liberer()
+	}
 
 	sortant, err := e.requeteSortante(adresse)
+	if err == nil && ret != nil {
+		code, motif = ret.retenir(e, sortant)
+		if code != 0 {
+			e.refuser(w, code, motif)
+			e.finir()
+			return
+		}
+	}
 	var rep *http.Response
 	if err == nil {
 		rep, err = h.d.Transports[i].RoundTrip(sortant)
+		if ret != nil {
+			// Le jeton et le tampon ne sont plus nécessaires pendant la recopie.
+			ret.liberer()
+		}
 	}
 	if err != nil {
 		if e.corps != nil {
@@ -107,22 +138,31 @@ func (h *relais) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	e.finir()
 }
 
-// examinerCibleEtEntetes examine la cible et les trois en-têtes X-Blacklistbox-*
-// avant toute décision de refus, pour que la ligne refusée porte ses libellés.
+// examinerCibleEtEntetes examine la méthode, la cible, l'hôte, puis chaque nom
+// et valeur d'en-tête avant toute décision de refus, pour que la ligne refusée
+// porte ses libellés. Les formes décodées sont des champs distincts.
 func (e *echange) examinerCibleEtEntetes() {
 	r := e.r
+	e.examinerChamp(r.Method)
 	cible := r.RequestURI
 	if cible == "" {
 		cible = r.URL.RequestURI()
 	}
 	e.examinerChamp(cible)
 	if strings.IndexByte(cible, '%') >= 0 {
-		// Second examen, comme champ distinct, de la cible décodée (%XX valides seulement).
-		e.examinerOctets(decoderPourcent(cible))
+		e.examinerPourcent(cible, -1)
 	}
-	for _, nom := range entetesBlacklistbox {
-		for _, v := range r.Header.Values(nom) {
+	if question := strings.IndexByte(cible, '?'); question >= 0 && strings.IndexByte(cible[question+1:], '+') >= 0 {
+		e.examinerPourcent(cible, question)
+	}
+	e.examinerChamp(r.Host)
+	for nom, valeurs := range r.Header {
+		e.examinerChamp(nom)
+		for _, v := range valeurs {
 			e.examinerChamp(v)
+			if strings.IndexByte(v, '%') >= 0 {
+				e.examinerPourcent(v, -1)
+			}
 		}
 	}
 	e.ligne.Projet = r.Header.Get(contrat.EnTeteProjet)
@@ -131,7 +171,13 @@ func (e *echange) examinerCibleEtEntetes() {
 }
 
 func (e *echange) examinerChamp(s string) {
-	e.examinerOctets([]byte(s))
+	for len(s) > 0 {
+		n := copy(e.tamponExamen[:], s)
+		e.norm.Octets(e.tamponExamen[:n])
+		s = s[n:]
+	}
+	e.norm.Octets(e.tamponExamen[:0])
+	e.norm.FinDeChamp()
 }
 
 func (e *echange) examinerOctets(b []byte) {
@@ -139,28 +185,50 @@ func (e *echange) examinerOctets(b []byte) {
 	e.norm.FinDeChamp()
 }
 
+// examinerPourcent applique le même décodage que decoderPourcent sans allocation,
+// en réemployant le tampon de l'échange. Après question, les '+' valent une espace.
+func (e *echange) examinerPourcent(s string, question int) {
+	sortie := e.tamponExamen[:0]
+	for i := 0; i < len(s); {
+		c, suivant := octetPourcent(s, i, question)
+		if len(sortie) == cap(sortie) {
+			e.norm.Octets(sortie)
+			sortie = sortie[:0]
+		}
+		sortie = append(sortie, c)
+		i = suivant
+	}
+	e.examinerOctets(sortie)
+}
+
+func octetPourcent(s string, i, question int) (byte, int) {
+	if s[i] == '%' && i+2 < len(s) {
+		hi, ok1 := valeurHex(s[i+1])
+		lo, ok2 := valeurHex(s[i+2])
+		if ok1 && ok2 {
+			return hi<<4 | lo, i + 3
+		}
+	}
+	if question >= 0 && i > question && s[i] == '+' {
+		return ' ', i + 1
+	}
+	return s[i], i + 1
+}
+
 // decoderPourcent rend s avec ses séquences %XX valides décodées ; une séquence invalide
 // reste telle quelle. Sans séquence valide, rend s sans allouer.
 func decoderPourcent(s string) []byte {
 	var out []byte
 	for i := 0; i < len(s); {
-		if s[i] == '%' && i+2 < len(s) {
-			hi, ok1 := valeurHex(s[i+1])
-			lo, ok2 := valeurHex(s[i+2])
-			if ok1 && ok2 {
-				if out == nil {
-					out = make([]byte, 0, len(s))
-					out = append(out, s[:i]...)
-				}
-				out = append(out, hi<<4|lo)
-				i += 3
-				continue
-			}
+		c, suivant := octetPourcent(s, i, -1)
+		if out == nil && suivant != i+1 {
+			out = make([]byte, 0, len(s))
+			out = append(out, s[:i]...)
 		}
 		if out != nil {
-			out = append(out, s[i])
+			out = append(out, c)
 		}
-		i++
+		i = suivant
 	}
 	if out == nil {
 		return []byte(s)
@@ -200,12 +268,23 @@ func (e *echange) requeteSortante(adresse string) (*http.Request, error) {
 		return out, nil
 	}
 	c := &corpsSortant{src: r.Body}
-	switch cod := codageDemande(r.Header); cod {
+	formulaire := formulaireDemande(r.Header)
+	cod := codageDemande(r.Header)
+	switch cod {
 	case codSans:
-		c.aig = e.nouvelAiguilleur()
+		c.aig = e.nouvelAiguilleur(formulaire)
 	case codGzip, codDeflate:
-		c.aig = e.nouvelAiguilleur()
-		c.gz = lancerDecompression(cod, c.aig)
+		c.aig = e.nouvelAiguilleur(formulaire)
+		if e.bloquant {
+			// Le clair décompressé est examiné puis retenu ; il part sans en-tête
+			// Content-Encoding, avec la longueur du clair fixée par la retenue.
+			c.dec = nouvelleDecompressionDirecte(cod, c.aig, r.Body, func(n int) { c.octets += int64(n) })
+			if cod == codGzip {
+				out.Header.Del("Content-Encoding")
+			}
+		} else {
+			c.gz = lancerDecompression(cod, c.aig)
+		}
 	}
 	e.corps = c
 	out.Body = c
@@ -275,9 +354,10 @@ func (e *echange) refuser(w http.ResponseWriter, code int, motif string) {
 	_, _ = io.WriteString(w, motif)
 }
 
-// nouvelAiguilleur prépare le décodeur d'un corps en clair ou décompressé.
-func (e *echange) nouvelAiguilleur() *aiguilleCorps {
-	return &aiguilleCorps{nouveau: e.d.NouveauDecodeur, aval: e.norm}
+// nouvelAiguilleur prépare le décodeur et le second examen d'un corps en clair ou décompressé.
+func (e *echange) nouvelAiguilleur(formulaire bool) *aiguilleCorps {
+	e.depliage = &depli{norm: e.norm, idx: e.idx, nouveau: e.d.NouveauNormaliseur, formulaire: formulaire, bloquant: e.bloquant}
+	return &aiguilleCorps{nouveau: e.d.NouveauDecodeur, aval: e.depliage, formulaire: formulaire, brut: e.normBrut}
 }
 
 // finir ferme l'examen du corps, masque les champs, alerte une fois, puis journalise.
@@ -293,13 +373,46 @@ func (e *echange) finir() {
 			e.ligne.Modele = e.masquer(e.idx, string(bilan.modele))
 		}
 	}
-	e.ligne.Projet = e.masquer(e.idx, e.ligne.Projet)
-	e.ligne.Appel = e.masquer(e.idx, e.ligne.Appel)
-	e.ligne.AppelParent = e.masquer(e.idx, e.ligne.AppelParent)
+	e.ligne.Projet = e.masquerEntete(e.idx, e.ligne.Projet)
+	e.ligne.Appel = e.masquerEntete(e.idx, e.ligne.Appel)
+	e.ligne.AppelParent = e.masquerEntete(e.idx, e.ligne.AppelParent)
 
 	var libelles []contrat.Libelle
-	for _, i := range e.cherch.Constats() {
-		libelles = append(libelles, e.idx.Entree(i).Libelle)
+	premier := e.cherch.Constats()
+	var second []uint32
+	if e.depliage != nil {
+		second = e.depliage.constats()
+	}
+	var brut []uint32
+	if e.cherchBrut != nil {
+		brut = e.cherchBrut.Constats()
+	}
+	for i, j, k := 0, 0, 0; i < len(premier) || j < len(second) || k < len(brut); {
+		var indice uint32
+		switch {
+		case i < len(premier):
+			indice = premier[i]
+		case j < len(second):
+			indice = second[j]
+		default:
+			indice = brut[k]
+		}
+		if j < len(second) && second[j] < indice {
+			indice = second[j]
+		}
+		if k < len(brut) && brut[k] < indice {
+			indice = brut[k]
+		}
+		if i < len(premier) && premier[i] == indice {
+			i++
+		}
+		if j < len(second) && second[j] == indice {
+			j++
+		}
+		if k < len(brut) && brut[k] == indice {
+			k++
+		}
+		libelles = append(libelles, e.idx.Entree(indice).Libelle)
 	}
 	if e.ligne.Examen == contrat.ExamenNonExamine && e.ligne.OctetsDemande > 0 {
 		libelles = append(libelles, LibelleNonExamine)
@@ -326,14 +439,38 @@ func (e *echange) masquer(idx contrat.Index, valeur string) string {
 	return valeur
 }
 
-// reconnait dit si l'Index idx reconnaît un terme dans valeur.
+// reconnait dit si l'Index idx reconnaît un terme dans valeur, avant ou après dépliage JSON.
 func (e *echange) reconnait(idx contrat.Index, valeur string) bool {
 	n := e.d.NouveauNormaliseur()
 	c := idx.NouveauChercheur()
 	n.Brancher(c)
-	n.Octets([]byte(valeur))
-	n.FinDeChamp()
-	return len(c.Constats()) > 0
+	d := depli{norm: n, idx: idx, nouveau: e.d.NouveauNormaliseur, json: true}
+	d.Octets([]byte(valeur))
+	d.FinDeChamp()
+	return len(c.Constats()) > 0 || len(d.constats()) > 0
+}
+
+// masquerEntete masque une valeur d'en-tête reconnue brute ou dans sa forme
+// décodée (%XX), pour que la valeur encodée n'atteigne ni le journal ni l'alerteur.
+func (e *echange) masquerEntete(idx contrat.Index, valeur string) string {
+	if valeur == "" {
+		return ""
+	}
+	if e.reconnaitEntete(idx, valeur) || e.reconnaitEntete(e.d.Registre.Courant(), valeur) {
+		return masque
+	}
+	return valeur
+}
+
+// reconnaitEntete dit si l'Index idx reconnaît un terme dans valeur brute ou %XX décodée.
+func (e *echange) reconnaitEntete(idx contrat.Index, valeur string) bool {
+	if e.reconnait(idx, valeur) {
+		return true
+	}
+	if strings.IndexByte(valeur, '%') < 0 {
+		return false
+	}
+	return e.reconnait(idx, string(decoderPourcent(valeur)))
 }
 
 // corpsSortant : lecteur du corps client. Chaque morceau lu est donné au
@@ -342,8 +479,9 @@ func (e *echange) reconnait(idx contrat.Index, valeur string) bool {
 type corpsSortant struct {
 	mu      sync.Mutex
 	src     io.ReadCloser
-	aig     *aiguilleCorps // nil : corps non examiné (codage autre)
-	gz      *decompression // non nil : examen de la copie décompressée
+	aig     *aiguilleCorps        // nil : corps non examiné (codage autre)
+	gz      *decompression        // non nil : examen de la copie décompressée
+	dec     *decompressionDirecte // non nil : clair décompressé lu et retenu
 	octets  int64
 	eof     bool
 	fini    bool
@@ -371,6 +509,16 @@ func (c *corpsSortant) Read(p []byte) (int, error) {
 }
 
 func (c *corpsSortant) lireLocked(p []byte) (int, error) {
+	if c.dec != nil {
+		n, err := c.dec.lire(p)
+		if err == io.EOF {
+			c.eof = true
+		}
+		if err != nil {
+			c.finLocked(err)
+		}
+		return n, err
+	}
 	n, err := c.src.Read(p)
 	if n > 0 {
 		c.octets += int64(n)
@@ -445,6 +593,11 @@ func (c *corpsSortant) finLocked(err error) {
 		}
 		<-c.gz.fin
 		c.complet = c.eof && c.gz.ok && !c.tubeKO
+	} else if c.dec != nil {
+		c.complet = c.eof && c.dec.ok
+		if c.dec.fermer != nil {
+			c.dec.fermer()
+		}
 	} else if c.aig != nil {
 		c.complet = c.eof
 	}

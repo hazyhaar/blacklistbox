@@ -40,12 +40,20 @@ const (
 // configSurveiller : forme JSON du fichier de « surveiller ». Un champ absent
 // se distingue d'un champ nul par un pointeur ; tout champ inconnu est refusé.
 type configSurveiller struct {
-	Journal    string        `json:"journal"`
-	PeriodeMs  *int          `json:"periode_ms"`
-	Allure     *string       `json:"allure"`
-	Relais     []string      `json:"relais"`
-	Exemptions []string      `json:"exemptions"`
-	Alerte     *configAlerte `json:"alerte"`
+	Journal    string           `json:"journal"`
+	PeriodeMs  *int             `json:"periode_ms"`
+	Allure     *string          `json:"allure"`
+	Relais     []string         `json:"relais"`
+	Exemptions []string         `json:"exemptions"`
+	Alerte     *configAlerte    `json:"alerte"`
+	Variables  *configVariables `json:"variables"`
+}
+
+type configVariables struct {
+	Appel       *string `json:"appel"`
+	AppelParent *string `json:"appel_parent"`
+	Projet      *string `json:"projet"`
+	Noeud       *string `json:"noeud"`
 }
 
 type configAlerte struct {
@@ -58,11 +66,12 @@ type configAlerte struct {
 
 // reglageSurveiller : la configuration une fois validée, prête à monter.
 type reglageSurveiller struct {
-	journal string
-	periode time.Duration
-	allure  c.Allure
-	regles  c.ReglesJuge
-	alerte  contrat.ConfigAlerte
+	journal   string
+	periode   time.Duration
+	allure    c.Allure
+	regles    c.ReglesJuge
+	alerte    contrat.ConfigAlerte
+	variables c.Variables
 }
 
 // surveillerCmd lit « surveiller --config F » puis lance la surveillance.
@@ -121,6 +130,20 @@ func refuserConfig(detail string, args ...any) error {
 	return fmt.Errorf("%w : %s", contrat.ErrConfigurationInvalide, fmt.Sprintf(detail, args...))
 }
 
+func nomVariableValide(nom string) bool {
+	if len(nom) == 0 || len(nom) > 63 {
+		return false
+	}
+	for i := 0; i < len(nom); i++ {
+		b := nom[i]
+		if b == '_' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || i > 0 && b >= '0' && b <= '9' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // preparerSurveiller valide la configuration et en tire les réglages.
 func preparerSurveiller(cfg configSurveiller) (reglageSurveiller, error) {
 	var r reglageSurveiller
@@ -128,6 +151,39 @@ func preparerSurveiller(cfg configSurveiller) (reglageSurveiller, error) {
 		return r, refuserConfig("journal requis, non vide")
 	}
 	r.journal = cfg.Journal
+
+	r.variables = c.Variables{
+		Appel:       c.VariableAppel,
+		AppelParent: c.VariableAppelParent,
+		Projet:      c.VariableProjet,
+		Noeud:       c.VariableNoeud,
+	}
+	if cfg.Variables != nil {
+		v := cfg.Variables
+		if v.Appel != nil {
+			r.variables.Appel = *v.Appel
+		}
+		if v.AppelParent != nil {
+			r.variables.AppelParent = *v.AppelParent
+		}
+		if v.Projet != nil {
+			r.variables.Projet = *v.Projet
+		}
+		if v.Noeud != nil {
+			r.variables.Noeud = *v.Noeud
+		}
+	}
+	noms := [...]string{r.variables.Appel, r.variables.AppelParent, r.variables.Projet, r.variables.Noeud}
+	for i, nom := range noms {
+		if !nomVariableValide(nom) {
+			return r, refuserConfig("variables : nom %q invalide", nom)
+		}
+		for j := 0; j < i; j++ {
+			if nom == noms[j] {
+				return r, refuserConfig("variables : nom %q utilisé deux fois", nom)
+			}
+		}
+	}
 
 	periodeMs := periodeDefautMs
 	if cfg.PeriodeMs != nil {
@@ -296,7 +352,7 @@ func executerSurveiller(r reglageSurveiller, erreur io.Writer) int {
 
 	s := (surveillant.Fabrique{}).Nouveau(c.DependancesSurveillant{
 		Sockets:   sockets,
-		Processus: (procfs.Fabrique{}).Ouvrir(racineProc),
+		Processus: (procfs.Fabrique{}).OuvrirAvec(racineProc, r.variables),
 		Filiation: (filiation.Fabrique{}).Nouvelle(),
 		Juge:      (juge.Fabrique{}).Nouveau(r.regles),
 		Journal:   journal,

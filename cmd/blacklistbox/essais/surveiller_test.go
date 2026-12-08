@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -247,6 +248,17 @@ func TestSurveillerCas3Evenements(t *testing.T) {
 	initial := strings.Join(strings.Fields(string(uidMap)), " ") == "0 0 4294967295"
 	if majeur < 6 || (majeur == 6 && mineur < 5) || !initial {
 		t.Skipf("hors cible cn_proc : noyau=%s, espace utilisateur initial=%t", release.String(), initial)
+	}
+	interfaces, err := net.Interfaces()
+	horsBoucle := false
+	for _, interfaceReseau := range interfaces {
+		if interfaceReseau.Flags&net.FlagLoopback == 0 {
+			horsBoucle = true
+			break
+		}
+	}
+	if err != nil || !horsBoucle {
+		t.Skip("hors cible cn_proc : réseau isolé")
 	}
 	config, journal := configSurveiller(t, map[string]any{"allure": "evenements"})
 	demarrerArreterSurveiller(t, config, journal)

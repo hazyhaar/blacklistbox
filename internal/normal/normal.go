@@ -18,15 +18,13 @@ var _ contrat.Normaliseur = (*normaliseur)(nil)
 // normaliseur implémente contrat.Normaliseur. Ses tampons vivent dans la
 // structure, allouée une fois par Nouveau ; Octets et FinDeChamp n'allouent pas.
 type normaliseur struct {
-	aval    contrat.Puits
-	retenu  [utf8.UTFMax - 1]byte // rune incomplète gardée d'un appel à l'autre
-	reste   int                   // octets valides de retenu
-	blanc   bool                  // blanc en attente, émis avant la rune suivante du champ
-	emis    bool                  // une rune a déjà été émise pour le champ courant
-	garde   bool                  // attente valide : dernière rune émise, pas encore écrite dans sortie
-	attente rune                  // dernière rune émise, remplaçable par composition tant qu'elle est gardée
-	sortie  [tailleSortie]byte
-	lg      int // octets utilisés dans sortie
+	aval   contrat.Puits
+	retenu [utf8.UTFMax - 1]byte // rune incomplète gardée d'un appel à l'autre
+	reste  int                   // octets valides de retenu
+	blanc  bool                  // blanc en attente, émis avant la rune suivante du champ
+	emis   bool                  // une rune a déjà été émise pour le champ courant
+	sortie [tailleSortie]byte
+	lg     int // octets utilisés dans sortie
 }
 
 // Nouveau rend un normaliseur sans aval : Brancher doit précéder tout envoi.
@@ -40,7 +38,6 @@ func (n *normaliseur) Brancher(aval contrat.Puits) {
 	n.reste = 0
 	n.blanc = false
 	n.emis = false
-	n.garde = false
 	n.lg = 0
 }
 
@@ -63,13 +60,12 @@ func (n *normaliseur) Octets(p []byte) {
 	n.reste = copy(n.retenu[:], n.traiter(p))
 }
 
-// FinDeChamp abandonne le blanc en attente et la rune incomplète, écrit la
-// rune gardée, vide la sortie puis clôt le champ chez l'aval.
+// FinDeChamp abandonne le blanc en attente et la rune incomplète, vide la
+// sortie puis clôt le champ chez l'aval.
 func (n *normaliseur) FinDeChamp() {
 	n.reste = 0
 	n.blanc = false
 	n.emis = false
-	n.ecrireGardee()
 	n.vider()
 	n.aval.FinDeChamp()
 }
@@ -110,7 +106,9 @@ func (n *normaliseur) traiterASCII(c byte) {
 	}
 }
 
-// traiterRune : Cf et U+00AD sautées, blancs Unicode en attente, autres runes pliées.
+// traiterRune : Cf et U+00AD sautées, les marques combinantes de U+0300 à
+// U+036F sautées, blancs Unicode en attente, lettres composées de la table
+// ramenées à leur base ASCII, autres runes pliées.
 func (n *normaliseur) traiterRune(r rune) {
 	if unicode.Is(unicode.Cf, r) {
 		return
@@ -119,36 +117,26 @@ func (n *normaliseur) traiterRune(r rune) {
 		n.blanc = true
 		return
 	}
-	n.emettre(pliage(r))
+	if r >= 0x0300 && r <= 0x036F {
+		return
+	}
+	p := pliage(r)
+	if b, ok := baseLettre(p); ok {
+		n.emettre(b)
+		return
+	}
+	n.emettre(p)
 }
 
-// emettre garde la rune r ; si elle compose la rune gardée avec la marque qui
-// la suit immédiatement (sans blanc), la rune gardée est remplacée. Sinon la
-// rune gardée est écrite, précédée d'une espace si un blanc attend, et r
-// devient la rune gardée.
+// emettre écrit la rune r, précédée d'une espace si un blanc attend et qu'une
+// rune du champ a déjà été émise.
 func (n *normaliseur) emettre(r rune) {
-	if n.garde && !n.blanc {
-		if c, ok := composer(n.attente, r); ok {
-			n.attente = c
-			return
-		}
-	}
-	n.ecrireGardee()
 	if n.blanc && n.emis {
 		n.ecrire(' ')
 	}
 	n.blanc = false
 	n.emis = true
-	n.attente = r
-	n.garde = true
-}
-
-// ecrireGardee écrit la rune gardée dans sortie et lève la garde.
-func (n *normaliseur) ecrireGardee() {
-	if n.garde {
-		n.ecrire(n.attente)
-		n.garde = false
-	}
+	n.ecrire(r)
 }
 
 // ecrire ajoute r à sortie, en le vidant d'abord si la marge manque.
@@ -159,8 +147,7 @@ func (n *normaliseur) ecrire(r rune) {
 	n.lg += utf8.EncodeRune(n.sortie[n.lg:], r)
 }
 
-// vider envoie le contenu du tampon de sortie à l'aval. La rune gardée n'y
-// figure pas : elle reste remplaçable jusqu'à la rune suivante ou FinDeChamp.
+// vider envoie le contenu du tampon de sortie à l'aval et le remet à zéro.
 func (n *normaliseur) vider() {
 	if n.lg > 0 {
 		n.aval.Octets(n.sortie[:n.lg])
@@ -169,7 +156,6 @@ func (n *normaliseur) vider() {
 }
 
 // pliage rend le plus petit point de code de l'orbite de r sous SimpleFold.
-// Dette : « noyau à créer » (pliage et classement de runes, boucle scalaire).
 func pliage(r rune) rune {
 	plus := r
 	for s := unicode.SimpleFold(r); s != r; s = unicode.SimpleFold(s) {

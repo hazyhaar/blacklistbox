@@ -1,214 +1,52 @@
 package normal
 
-// composer rend la forme composée de la lettre (déjà pliée, majuscule ASCII)
-// suivie de la marque combinante, quand le couple figure dans la table tirée
-// des décompositions canoniques à deux points de U+00C0 à U+017F. Les valeurs
-// rendues sont déjà pliées (pliage de la composée) : Ÿ rend ÿ.
-// Les lettres à deux marques et les autres écritures restent hors table.
+// baseLettre rend la lettre de base en majuscule ASCII d'une lettre composee
+// de la table du paquet, quand le couple (lettre latine de base, marque
+// combinante parmi celles de la table) y figure. L'argument est la forme
+// canonique du pliage SimpleFold : les valeurs rendues par l'ancienne table
+// de composition, deja pliees. Les lettres hors table, telles que les
+// ligatures et les lettres barrees, restent hors table.
 // Aucune allocation : la table est un switch.
-func composer(lettre, marque rune) (rune, bool) {
-	switch marque {
-	case 0x0300: // grave
-		switch lettre {
-		case 'A':
-			return 'À', true
-		case 'E':
-			return 'È', true
-		case 'I':
-			return 'Ì', true
-		case 'O':
-			return 'Ò', true
-		case 'U':
-			return 'Ù', true
-		}
-	case 0x0301: // aigu
-		switch lettre {
-		case 'A':
-			return 'Á', true
-		case 'E':
-			return 'É', true
-		case 'I':
-			return 'Í', true
-		case 'O':
-			return 'Ó', true
-		case 'U':
-			return 'Ú', true
-		case 'Y':
-			return 'Ý', true
-		case 'C':
-			return 'Ć', true
-		case 'L':
-			return 'Ĺ', true
-		case 'N':
-			return 'Ń', true
-		case 'R':
-			return 'Ŕ', true
-		case 'S':
-			return 'Ś', true
-		case 'Z':
-			return 'Ź', true
-		}
-	case 0x0302: // circonflexe
-		switch lettre {
-		case 'A':
-			return 'Â', true
-		case 'E':
-			return 'Ê', true
-		case 'I':
-			return 'Î', true
-		case 'O':
-			return 'Ô', true
-		case 'U':
-			return 'Û', true
-		case 'C':
-			return 'Ĉ', true
-		case 'G':
-			return 'Ĝ', true
-		case 'H':
-			return 'Ĥ', true
-		case 'J':
-			return 'Ĵ', true
-		case 'S':
-			return 'Ŝ', true
-		case 'W':
-			return 'Ŵ', true
-		case 'Y':
-			return 'Ŷ', true
-		}
-	case 0x0303: // tilde
-		switch lettre {
-		case 'A':
-			return 'Ã', true
-		case 'N':
-			return 'Ñ', true
-		case 'O':
-			return 'Õ', true
-		case 'I':
-			return 'Ĩ', true
-		case 'U':
-			return 'Ũ', true
-		}
-	case 0x0304: // macron
-		switch lettre {
-		case 'A':
-			return 'Ā', true
-		case 'E':
-			return 'Ē', true
-		case 'I':
-			return 'Ī', true
-		case 'O':
-			return 'Ō', true
-		case 'U':
-			return 'Ū', true
-		}
-	case 0x0306: // brève
-		switch lettre {
-		case 'A':
-			return 'Ă', true
-		case 'E':
-			return 'Ĕ', true
-		case 'G':
-			return 'Ğ', true
-		case 'I':
-			return 'Ĭ', true
-		case 'O':
-			return 'Ŏ', true
-		case 'U':
-			return 'Ŭ', true
-		}
-	case 0x0307: // point supérieur
-		switch lettre {
-		case 'C':
-			return 'Ċ', true
-		case 'E':
-			return 'Ė', true
-		case 'G':
-			return 'Ġ', true
-		case 'I':
-			return 'İ', true
-		case 'Z':
-			return 'Ż', true
-		}
-	case 0x0308: // tréma
-		switch lettre {
-		case 'A':
-			return 'Ä', true
-		case 'E':
-			return 'Ë', true
-		case 'I':
-			return 'Ï', true
-		case 'O':
-			return 'Ö', true
-		case 'U':
-			return 'Ü', true
-		case 'Y':
-			return 'ÿ', true // Ÿ (U+0178) plié en ÿ (U+00FF)
-		}
-	case 0x030A: // anneau
-		switch lettre {
-		case 'A':
-			return 'Å', true
-		case 'U':
-			return 'Ů', true
-		}
-	case 0x030B: // double accent aigu
-		switch lettre {
-		case 'O':
-			return 'Ő', true
-		case 'U':
-			return 'Ű', true
-		}
-	case 0x030C: // caron
-		switch lettre {
-		case 'C':
-			return 'Č', true
-		case 'D':
-			return 'Ď', true
-		case 'E':
-			return 'Ě', true
-		case 'L':
-			return 'Ľ', true
-		case 'N':
-			return 'Ň', true
-		case 'R':
-			return 'Ř', true
-		case 'S':
-			return 'Š', true
-		case 'T':
-			return 'Ť', true
-		case 'Z':
-			return 'Ž', true
-		}
-	case 0x0327: // cédille
-		switch lettre {
-		case 'C':
-			return 'Ç', true
-		case 'G':
-			return 'Ģ', true
-		case 'K':
-			return 'Ķ', true
-		case 'L':
-			return 'Ļ', true
-		case 'N':
-			return 'Ņ', true
-		case 'R':
-			return 'Ŗ', true
-		case 'S':
-			return 'Ş', true
-		case 'T':
-			return 'Ţ', true
-		}
-	case 0x0328: // ogonek
-		switch lettre {
-		case 'A':
-			return 'Ą', true
-		case 'E':
-			return 'Ę', true
-		case 'I':
-			return 'Į', true
-		case 'U':
-			return 'Ų', true
-		}
+func baseLettre(r rune) (rune, bool) {
+	switch r {
+	case 0x00C0, 0x00C1, 0x00C2, 0x00C3, 0x00C4, 0x00C5, 0x0100, 0x0102, 0x0104:
+		return 'A', true
+	case 0x00C8, 0x00C9, 0x00CA, 0x00CB, 0x0112, 0x0114, 0x0116, 0x0118, 0x011A:
+		return 'E', true
+	case 0x00CC, 0x00CD, 0x00CE, 0x00CF, 0x0128, 0x012A, 0x012C, 0x012E, 0x0130:
+		return 'I', true
+	case 0x00D2, 0x00D3, 0x00D4, 0x00D5, 0x00D6, 0x014C, 0x014E, 0x0150:
+		return 'O', true
+	case 0x00D9, 0x00DA, 0x00DB, 0x00DC, 0x0168, 0x016A, 0x016C, 0x016E, 0x0170, 0x0172:
+		return 'U', true
+	case 0x00DD, 0x0176, 0x00FF:
+		return 'Y', true
+	case 0x00C7, 0x0106, 0x0108, 0x010A, 0x010C:
+		return 'C', true
+	case 0x011C, 0x011E, 0x0120, 0x0122:
+		return 'G', true
+	case 0x0124:
+		return 'H', true
+	case 0x0134:
+		return 'J', true
+	case 0x015A, 0x015C, 0x015E, 0x0160:
+		return 'S', true
+	case 0x0174:
+		return 'W', true
+	case 0x0139, 0x013B, 0x013D:
+		return 'L', true
+	case 0x00D1, 0x0143, 0x0145, 0x0147:
+		return 'N', true
+	case 0x0154, 0x0156, 0x0158:
+		return 'R', true
+	case 0x0179, 0x017B, 0x017D:
+		return 'Z', true
+	case 0x010E:
+		return 'D', true
+	case 0x0162, 0x0164:
+		return 'T', true
+	case 0x0136:
+		return 'K', true
 	}
 	return 0, false
 }

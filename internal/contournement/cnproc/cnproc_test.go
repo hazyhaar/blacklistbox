@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"reflect"
@@ -204,6 +205,16 @@ func cibleNoyau(t *testing.T) {
 	if major < 6 || (major == 6 && minor < 5) || !reflect.DeepEqual(strings.Fields(string(p)), []string{"0", "0", "4294967295"}) {
 		t.Skip("hors cible cn_proc")
 	}
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		t.Skip("hors cible cn_proc : réseau isolé")
+	}
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagLoopback == 0 {
+			return
+		}
+	}
+	t.Skip("hors cible cn_proc : réseau isolé")
 }
 
 type resultat struct {

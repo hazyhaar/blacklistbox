@@ -24,11 +24,13 @@ import (
 
 // Chaque paquet de réalisation est pris par sa Fabrique, à l'interface du contrat.
 var (
-	_ contrat.FabriqueCle         = cle.Fabrique{}
-	_ contrat.FabriqueEmpreinte   = empreinte.Fabrique{}
-	_ contrat.FabriqueNormaliseur = normal.Fabrique{}
-	_ contrat.FabriqueMagasin     = magasin.Fabrique{}
-	_ contrat.FabriqueTermes      = termes.Fabrique{}
+	_ contrat.FabriqueCle          = cle.Fabrique{}
+	_ contrat.FabriqueEmpreinte    = empreinte.Fabrique{}
+	_ contrat.DeriveurMagasin      = empreinte.Fabrique{}
+	_ contrat.FabriqueNormaliseur  = normal.Fabrique{}
+	_ contrat.FabriqueMagasin      = magasin.Fabrique{}
+	_ contrat.OuvreurMagasinScelle = magasin.Fabrique{}
+	_ contrat.FabriqueTermes       = termes.Fabrique{}
 )
 
 // refusConnus : les refus nommés du contrat ; chacun sort avec le code 2.
@@ -66,6 +68,8 @@ func executer(args []string, entree io.Reader, sortie, erreur io.Writer) int {
 		return termesCmd(args[1:], entree, sortie, erreur)
 	case "servir":
 		return servirCmd(args[1:], erreur)
+	case "unite":
+		return uniteCmd(args[1:], sortie, erreur)
 	case "surveiller":
 		return surveillerCmd(args[1:], erreur)
 	}

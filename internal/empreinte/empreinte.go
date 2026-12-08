@@ -14,6 +14,7 @@ import (
 const (
 	etiquetteConfirmation = "blacklistbox/confirmation/v1"
 	etiquetteBase         = "blacklistbox/base/v1"
+	etiquetteMagasin      = "blacklistbox/magasin/v1"
 )
 
 // Deriver rend les sous-clés de la clé maîtresse : Confirmation et Base (impaire).
@@ -23,6 +24,11 @@ func (Fabrique) Deriver(maitresse *[contrat.CleOctets]byte) contrat.Cles {
 	b := calculerHMAC(maitresse[:], etiquetteBase)
 	c.Base = binary.LittleEndian.Uint64(b[:8]) | 1
 	return c
+}
+
+// DeriverMagasin rend la sous-clé qui scelle le magasin.
+func (Fabrique) DeriverMagasin(maitresse *[contrat.CleOctets]byte) contrat.CleMagasin {
+	return contrat.CleMagasin(calculerHMAC(maitresse[:], etiquetteMagasin))
 }
 
 // Nouveau rend un Empreinteur. Il n'est pas sûr en concurrence : un par Chercheur.

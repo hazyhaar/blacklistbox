@@ -153,11 +153,9 @@ func (a *aiguillage) Fournisseur(i int) contrat.Fournisseur {
 	return a.fournisseurs[i]
 }
 
-// Controle rend le contrôle d'adresse de connexion sortante. Adaptation de la
-// politique d'adresses du paquet egressgate du projet REDTEAM (forbiddenDialIP
-// et AllowsDialIP) : non spécifiée et multidiffusion refusées dans les deux cas ;
-// sans autoriserLocale, seule une adresse globale hors bouclage, lien local,
-// privée et 100.64.0.0/10 est admise.
+// Controle rend le contrôle d'adresse de connexion sortante : non spécifiée et
+// multidiffusion refusées dans les deux cas ; sans autoriserLocale, seule une
+// adresse globale hors bouclage, lien local, privée et 100.64.0.0/10 est admise.
 func (Fabrique) Controle(autoriserLocale bool) contrat.ControleDial {
 	return func(_ context.Context, _, address string, _ syscall.RawConn) error {
 		ap, err := netip.ParseAddrPort(address)

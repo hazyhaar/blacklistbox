@@ -260,6 +260,17 @@ func exigerCibleCnproc(t *testing.T) {
 	if maj < 6 || (maj == 6 && min < 5) || !initNS {
 		t.Skipf("hors cible cn_proc : noyau=%s initial=%t", rel.String(), initNS)
 	}
+	interfaces, err := net.Interfaces()
+	horsBoucle := false
+	for _, interfaceReseau := range interfaces {
+		if interfaceReseau.Flags&net.FlagLoopback == 0 {
+			horsBoucle = true
+			break
+		}
+	}
+	if err != nil || !horsBoucle {
+		t.Skip("hors cible cn_proc : réseau isolé")
+	}
 }
 
 type instSurv struct {
@@ -491,9 +502,9 @@ func TestContournement(t *testing.T) {
 	})
 	surv1 := demarrerSurv(t, binaire, cfg1, j1, cov1)
 
-	envA := []string{"HOROS_APPEL_ID=essai-a", "HOROS_PROJET=essai", "SECRET_ESSAI=zz9"}
+	envA := []string{"BLACKLISTBOX_APPEL_ID=essai-a", "BLACKLISTBOX_PROJET=essai", "SECRET_ESSAI=zz9"}
 	a1 := lancerA(t, auxBin, envA, "b", "vide", "2000", rAddr, xAddr, x6Addr)
-	a2 := lancerA(t, auxBin, envA, "c", "HOROS_APPEL_ID=essai-c;HOROS_PROJET=essai", "2000", xAddr)
+	a2 := lancerA(t, auxBin, envA, "c", "BLACKLISTBOX_APPEL_ID=essai-c;BLACKLISTBOX_PROJET=essai", "2000", xAddr)
 
 	pidA1, pidB, pidC := a1.pids["A"], a1.pids["E"], a2.pids["E"]
 	envA1, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pidA1))
@@ -630,7 +641,7 @@ func TestContournement(t *testing.T) {
 			xS1, xBref, xS2 := ecouterTCP(t, "tcp4", "127.0.0.1:0"), ecouterTCP(t, "tcp4", "127.0.0.1:0"), ecouterTCP(t, "tcp4", "127.0.0.1:0")
 			cfg, j := cfgMontage(t, "releve", 600, rAddr, nil)
 			surv := demarrerSurv(t, binaire, cfg, j, "")
-			env := []string{"HOROS_APPEL_ID=essai-a", "HOROS_PROJET=essai"}
+			env := []string{"BLACKLISTBOX_APPEL_ID=essai-a", "BLACKLISTBOX_PROJET=essai"}
 
 			s1 := lancerA(t, auxBin, env, "b", "vide", "1500", xS1)
 			attendreSortie(t, j, func(l ligneSortie) bool { return l.Distant == xS1 }, 5*time.Second)
@@ -691,7 +702,7 @@ func TestContournement(t *testing.T) {
 			x8, x10 := ecouterTCP(t, "tcp4", "127.0.0.1:0"), ecouterTCP(t, "tcp4", "127.0.0.1:0")
 			cfg, j := cfgMontage(t, "evenements", 100, rAddr, nil)
 			surv := demarrerSurv(t, binaire, cfg, j, "")
-			env := []string{"HOROS_APPEL_ID=essai-a", "HOROS_PROJET=essai"}
+			env := []string{"BLACKLISTBOX_APPEL_ID=essai-a", "BLACKLISTBOX_PROJET=essai"}
 
 			a8 := lancerA(t, auxBin, env, "b", "vide", "2000", x8)
 			pidA8, pidB8 := a8.pids["A"], a8.pids["E"]

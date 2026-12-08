@@ -33,12 +33,24 @@ func (Fabrique) Ouvrir(chemin string) (contrat.Magasin, error) {
 
 type magasinFichier struct {
 	chemin string
+	cle    *contrat.CleMagasin
 }
 
 // Lister relit le fichier une fois et rend ses entrées dans l'ordre du fichier.
 func (m *magasinFichier) Lister() ([]contrat.Entree, error) {
-	entrees, _, err := m.lire()
+	entrees, brut, _, err := m.lire()
+	clear(brut)
 	return entrees, err
+}
+
+// ListerPresent relit le fichier une fois et dit, en plus des entrées, si le
+// fichier existe : une seule ouverture décide des trois valeurs. présent est
+// faux seulement quand l'ouverture rend fs.ErrNotExist ; un fichier présent
+// mais refusé reste une erreur avec présent vrai.
+func (m *magasinFichier) ListerPresent() ([]contrat.Entree, bool, error) {
+	entrees, brut, present, err := m.lire()
+	clear(brut)
+	return entrees, present, err
 }
 
 // Ajouter écrit le lot en entier ou pas du tout.
@@ -55,7 +67,7 @@ func (m *magasinFichier) Ajouter(nouvelles ...contrat.Entree) (err error) {
 	}
 	defer func() { err = errors.Join(err, liberer()) }()
 
-	existantes, brut, err := m.lire()
+	existantes, brut, _, err := m.lire()
 	if err != nil {
 		return err
 	}
@@ -67,6 +79,10 @@ func (m *magasinFichier) Ajouter(nouvelles ...contrat.Entree) (err error) {
 	}
 
 	contenu := brut
+	defer func() {
+		clear(brut)
+		clear(contenu)
+	}()
 	for _, e := range nouvelles {
 		if !libelleValide(string(e.Libelle)) {
 			return fmt.Errorf("%w : %q", contrat.ErrLibelleInvalide, e.Libelle)
@@ -81,7 +97,7 @@ func (m *magasinFichier) Ajouter(nouvelles ...contrat.Entree) (err error) {
 		empreintes[e.Empreinte] = e.Libelle
 		contenu = formaterLigne(contenu, e)
 	}
-	return ecrireAtomique(m.chemin, contenu)
+	return m.ecrire(contenu)
 }
 
 // Retirer supprime le libellé ; un libellé absent est une erreur.
@@ -95,11 +111,15 @@ func (m *magasinFichier) Retirer(l contrat.Libelle) (err error) {
 	}
 	defer func() { err = errors.Join(err, liberer()) }()
 
-	existantes, _, err := m.lire()
+	existantes, brut, _, err := m.lire()
 	if err != nil {
 		return err
 	}
 	var contenu []byte
+	defer func() {
+		clear(brut)
+		clear(contenu)
+	}()
 	trouve := false
 	for _, e := range existantes {
 		if e.Libelle == l {
@@ -111,7 +131,7 @@ func (m *magasinFichier) Retirer(l contrat.Libelle) (err error) {
 	if !trouve {
 		return fmt.Errorf("%w : %s", contrat.ErrLibelleInconnu, l)
 	}
-	return ecrireAtomique(m.chemin, contenu)
+	return m.ecrire(contenu)
 }
 
 // verrouDossier prend le verrou exclusif inter-processus sur le dossier du
@@ -138,30 +158,52 @@ func verrouDossier(chemin string) (func() error, error) {
 	}, nil
 }
 
-// lire rend les entrées et le contenu brut du fichier ; absent = vide.
-func (m *magasinFichier) lire() (entrees []contrat.Entree, brut []byte, err error) {
+// lire rend les entrées et le contenu en clair du fichier ; absent = vide. Le
+// booléen présent dit si l'ouverture a réussi : il n'est faux que lorsque
+// l'ouverture rend fs.ErrNotExist ; un fichier présent mais refusé reste une
+// erreur avec présent vrai.
+func (m *magasinFichier) lire() (entrees []contrat.Entree, brut []byte, present bool, err error) {
 	f, err := os.Open(m.chemin)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, nil
+		return nil, nil, false, nil
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, true, err
 	}
-	brut, err = io.ReadAll(io.LimitReader(f, limiteOctets+1))
+	lectureMax := int64(limiteOctets + 1)
+	if m.cle != nil {
+		lectureMax = int64(limiteOctets + tailleFichierScelle + 1)
+	}
+	brut, err = io.ReadAll(io.LimitReader(f, lectureMax))
 	if cerr := f.Close(); cerr != nil {
 		err = errors.Join(err, cerr)
 	}
 	if err != nil {
-		return nil, nil, err
+		clear(brut)
+		return nil, nil, true, err
+	}
+	if m.cle != nil {
+		if !bytes.HasPrefix(brut, []byte(marqueFichierScelle)) {
+			clear(brut)
+			return nil, nil, true, fmt.Errorf("%w : marque du fichier scellé absente", contrat.ErrMagasinCorrompu)
+		}
+		clair, err := dechiffrerMagasin(brut, m.cle)
+		clear(brut)
+		brut = clair
+		if err != nil {
+			return nil, nil, true, err
+		}
 	}
 	if len(brut) > limiteOctets {
-		return nil, nil, fmt.Errorf("%w : plus de %d octets", contrat.ErrMagasinCorrompu, limiteOctets)
+		clear(brut)
+		return nil, nil, true, fmt.Errorf("%w : plus de %d octets", contrat.ErrMagasinCorrompu, limiteOctets)
 	}
 	entrees, err = analyser(brut)
 	if err != nil {
-		return nil, nil, err
+		clear(brut)
+		return nil, nil, true, err
 	}
-	return entrees, brut, nil
+	return entrees, brut, true, nil
 }
 
 // analyser lit le contenu d'un fichier : une ligne par entrée, chacune finie par LF.

@@ -20,14 +20,20 @@ import (
 	bb "github.com/hazyhaar/blacklistbox/contrat"
 )
 
-// Variables d'environnement lues chez un processus pour le rattacher à un
-// appel (noms posés par llmcall).
+// Noms par défaut des variables d'environnement lues chez un processus pour le
+// rattacher à un appel ; la configuration peut en donner d'autres (Variables).
 const (
-	VariableAppel       = "HOROS_APPEL_ID"
-	VariableAppelParent = "HOROS_APPEL_PARENT_ID"
-	VariableProjet      = "HOROS_PROJET"
-	VariableNoeud       = "HOROS_NOEUD"
+	VariableAppel       = "BLACKLISTBOX_APPEL_ID"
+	VariableAppelParent = "BLACKLISTBOX_APPEL_PARENT_ID"
+	VariableProjet      = "BLACKLISTBOX_PROJET"
+	VariableNoeud       = "BLACKLISTBOX_NOEUD"
 )
+
+// Variables : noms des quatre variables d'environnement de rattachement ; un
+// nom vide vaut le nom par défaut de même rang.
+type Variables struct {
+	Appel, AppelParent, Projet, Noeud string
+}
 
 // Plafonds : une valeur qui les dépasse est refusée, pas tronquée.
 const (
@@ -37,7 +43,7 @@ const (
 	ProfondeurMax          = 64      // pas de Ppid remontés depuis un pid
 )
 
-// MotifSortie : valeur de LigneAppel.Motif remise à l'Alerteur du lot 1.
+// MotifSortie : valeur de LigneAppel.Motif remise à l'Alerteur du relais.
 const MotifSortie = "SORTIE_HORS_RELAIS"
 
 // FournisseurSortie : valeur de LigneAppel.Fournisseur remise à l'Alerteur.
@@ -198,7 +204,7 @@ type Surveillant interface {
 	Appliquer(e Evenement)
 }
 
-// Fabriques, sur le motif du lot 1 : type vide Fabrique posé par le test
+// Fabriques : type vide Fabrique posé par le test
 // d'avance de chaque paquet, méthodes ajoutées par le code.
 type FabriqueFiliation interface{ Nouvelle() Filiation } // internal/contournement/filiation
 
@@ -208,6 +214,11 @@ type FabriqueProcfs interface { // internal/contournement/procfs
 	Ouvrir(racine string) SourceProcessus
 }
 
+// OuvreurProcfs : procfs ouvert avec des noms de variables choisis ; réalisé par
+// la Fabrique du paquet procfs.
+type OuvreurProcfs interface { // internal/contournement/procfs
+	OuvrirAvec(racine string, v Variables) SourceProcessus
+}
 type FabriqueDiag interface { // internal/contournement/diag
 	Ouvrir() (SourceSockets, error)
 	// Decoder : proto est celui de la requête (inet_diag_msg ne le porte pas).

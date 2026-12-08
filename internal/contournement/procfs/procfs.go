@@ -27,14 +27,32 @@ const (
 
 var errStatMalForme = errors.New("stat de processus mal formé")
 
-// Ouvrir rend une source lue sous racine ; elle n'a pas d'état, elle est sûre
-// pour des appels concurrents.
+// Ouvrir rend une source lue sous racine avec les noms de variables par défaut.
 func (Fabrique) Ouvrir(racine string) contrat.SourceProcessus {
-	return &source{racine: racine}
+	return Fabrique{}.OuvrirAvec(racine, contrat.Variables{})
+}
+
+// OuvrirAvec rend une source lue sous racine avec les noms choisis ; elle n'a
+// pas d'état mutable, elle est sûre pour des appels concurrents.
+func (Fabrique) OuvrirAvec(racine string, v contrat.Variables) contrat.SourceProcessus {
+	if v.Appel == "" {
+		v.Appel = contrat.VariableAppel
+	}
+	if v.AppelParent == "" {
+		v.AppelParent = contrat.VariableAppelParent
+	}
+	if v.Projet == "" {
+		v.Projet = contrat.VariableProjet
+	}
+	if v.Noeud == "" {
+		v.Noeud = contrat.VariableNoeud
+	}
+	return &source{racine: racine, variables: v}
 }
 
 type source struct {
-	racine string
+	racine    string
+	variables contrat.Variables
 }
 
 // Pids remplace le contenu de dst par les pid des dossiers numériques de
@@ -93,7 +111,7 @@ func (s *source) Lire(pid contrat.Pid, dst *contrat.Processus) error {
 		return err
 	}
 
-	vals, err := lireEnvironnement(filepath.Join(rep, "environ"))
+	vals, err := lireEnvironnement(filepath.Join(rep, "environ"), &s.variables)
 	if err != nil {
 		return traduire(err)
 	}
@@ -176,7 +194,7 @@ func inodeSocket(cible string) (uint64, bool) {
 // lireEnvironnement lit environ par blocs, sans le charger entier, et ne garde
 // que les quatre variables du contrat, dans l'ordre Appel, AppelParent, Projet,
 // Noeud. La première occurrence d'une variable l'emporte.
-func lireEnvironnement(chemin string) (vals [4]string, err error) {
+func lireEnvironnement(chemin string, variables *contrat.Variables) (vals [4]string, err error) {
 	f, err := os.Open(chemin)
 	if err != nil {
 		return vals, err
@@ -186,7 +204,7 @@ func lireEnvironnement(chemin string) (vals [4]string, err error) {
 			err = e
 		}
 	}()
-	var lec lecteur
+	lec := lecteur{variables: variables}
 	var bloc [blocOctets]byte
 	total := 0
 	for {
@@ -214,11 +232,12 @@ func lireEnvironnement(chemin string) (vals [4]string, err error) {
 // lecteur tient l'entrée en cours d'environ ; au-delà de entreeOctetsMax, les
 // octets ne sont plus gardés et l'entrée est marquée tronquée.
 type lecteur struct {
-	entree [entreeOctetsMax]byte
-	n      int
-	trop   bool
-	vus    uint8
-	vals   [4]string
+	entree    [entreeOctetsMax]byte
+	n         int
+	trop      bool
+	vus       uint8
+	vals      [4]string
+	variables *contrat.Variables
 }
 
 func (l *lecteur) consommer(bloc []byte) error {
@@ -257,7 +276,7 @@ func (l *lecteur) finir() error {
 	if eq < 0 {
 		return nil
 	}
-	k := indice(entree[:eq])
+	k := indice(entree[:eq], l.variables)
 	if k < 0 {
 		return nil
 	}
@@ -273,15 +292,15 @@ func (l *lecteur) finir() error {
 	return nil
 }
 
-func indice(nom []byte) int {
+func indice(nom []byte, variables *contrat.Variables) int {
 	switch string(nom) {
-	case contrat.VariableAppel:
+	case variables.Appel:
 		return 0
-	case contrat.VariableAppelParent:
+	case variables.AppelParent:
 		return 1
-	case contrat.VariableProjet:
+	case variables.Projet:
 		return 2
-	case contrat.VariableNoeud:
+	case variables.Noeud:
 		return 3
 	}
 	return -1

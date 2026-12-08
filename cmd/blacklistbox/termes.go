@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/hazyhaar/blacklistbox/contrat"
 	"github.com/hazyhaar/blacklistbox/internal/cle"
@@ -26,9 +27,27 @@ import (
 const (
 	nomCle        = "cle"
 	nomMagasin    = "termes"
+	nomScellement = "termes.scellement" // voisin où sceller écrit avant de remplacer termes
 	nomPID        = "servir.pid"
 	limiteFichier = 16 << 20 // octets lus au plus d'un fichier de saisie
+
+	// marqueScellee est la marque du fichier scellé, celle de internal/magasin.
+	marqueScellee = "BLBMAG1\n"
+
+	delaiPublicationPID  = time.Second
+	intervalleLecturePID = 10 * time.Millisecond
 )
+
+const aideTermes = `usage : blacklistbox termes <sous-commande> [drapeaux]
+Sous-commandes :
+  ajouter   ajoute un terme lu dans un fichier (--etat, --libelle, --fichier)
+  importer  importe une liste (--etat, --fichier, --prefixe, --format, --colonne)
+  saisir    saisit un terme ou une liste au formulaire (--etat, --libelle ou --prefixe)
+  lister    affiche les libellés et longueurs (--etat)
+  retirer   retire un libellé (--etat, --libelle)
+  sceller   convertit un ancien fichier termes en fichier scellé (--etat) ;
+            voir « termes sceller --help »
+`
 
 func termesCmd(args []string, entree io.Reader, sortie, erreur io.Writer) int {
 	if len(args) == 0 {
@@ -45,8 +64,142 @@ func termesCmd(args []string, entree io.Reader, sortie, erreur io.Writer) int {
 		return termesLister(args[1:], sortie, erreur)
 	case "retirer":
 		return termesRetirer(args[1:], erreur)
+	case "sceller":
+		return termesSceller(args[1:], sortie, erreur)
+	case "-h", "-help", "--help":
+		fmt.Fprint(sortie, aideTermes)
+		return 0
 	}
 	return usage(erreur, fmt.Sprintf("termes : sous-commande inconnue %q", args[0]))
+}
+
+// termesSceller convertit un ancien fichier termes en fichier scellé.
+func termesSceller(args []string, sortie, erreur io.Writer) int {
+	d := nouveauDrapeaux("termes sceller", erreur)
+	etat := d.String("etat", "", "dossier d'état")
+	d.Usage = func() {
+		fmt.Fprintln(erreur, "usage : blacklistbox termes sceller --etat <dossier>")
+		fmt.Fprintln(erreur, "Convertit un fichier termes de l'ancien format en fichier scellé.")
+		fmt.Fprintln(erreur, "Précondition : le service est arrêté et nulle autre commande « termes »")
+		fmt.Fprintln(erreur, "n'écrit dans le dossier d'état pendant la conversion ; la conversion")
+		fmt.Fprintln(erreur, "ne prend pas le verrou du magasin.")
+		d.PrintDefaults()
+	}
+	if code, fini := analyser(d, args, erreur); fini {
+		return code
+	}
+	if *etat == "" {
+		return usage(erreur, "--etat requis")
+	}
+	return sceller(*etat, sortie, erreur)
+}
+
+// sceller lit termes : absent, déjà scellé, ancien format sans entrée ou ancien
+// format avec entrées. Les entrées sont écrites scellées dans le voisin, qui
+// remplace termes ; un fichier illisible reste intact.
+func sceller(etat string, sortie, erreur io.Writer) int {
+	cm, err := cleMagasinEtat(etat)
+	if err != nil {
+		return rendre(erreur, err)
+	}
+	defer clear(cm[:])
+	chemin := filepath.Join(etat, nomMagasin)
+	voisin := filepath.Join(etat, nomScellement)
+
+	existe, scelle, err := etatFichierTermes(chemin)
+	if err != nil {
+		return rendre(erreur, err)
+	}
+	if !existe {
+		fmt.Fprint(sortie, "absent\t0\n")
+		return 0
+	}
+	if scelle {
+		sc, err := (magasin.Fabrique{}).OuvrirScelle(chemin, &cm)
+		if err != nil {
+			return rendre(erreur, err)
+		}
+		liste, err := sc.Lister()
+		if err != nil {
+			return rendre(erreur, err)
+		}
+		fmt.Fprintf(sortie, "déjà scellé\t%d\n", len(liste))
+		return 0
+	}
+
+	ancien, err := (magasin.Fabrique{}).Ouvrir(chemin)
+	if err != nil {
+		return rendre(erreur, err)
+	}
+	entrees, err := ancien.Lister()
+	if err != nil {
+		return rendre(erreur, ancienIllisible(err))
+	}
+	if err := retirerSiPresent(voisin); err != nil {
+		return rendre(erreur, err)
+	}
+	if len(entrees) == 0 {
+		if err := retirerSiPresent(chemin); err != nil {
+			return rendre(erreur, err)
+		}
+		fmt.Fprint(sortie, "scellé\t0\n")
+		return 0
+	}
+	if err := ecrireScelle(voisin, &cm, entrees); err != nil {
+		return rendre(erreur, errors.Join(err, retirerSiPresent(voisin)))
+	}
+	if err := os.Rename(voisin, chemin); err != nil {
+		return rendre(erreur, errors.Join(err, retirerSiPresent(voisin)))
+	}
+	fmt.Fprintf(sortie, "scellé\t%d\n", len(entrees))
+	return 0
+}
+
+// ancienIllisible met le code MAGASIN_CORROMPU en tête du refus d'un ancien
+// fichier : l'analyse le place après le numéro de ligne.
+func ancienIllisible(err error) error {
+	if errors.Is(err, contrat.ErrMagasinCorrompu) {
+		return fmt.Errorf("%w : ancien fichier illisible : %v", contrat.ErrMagasinCorrompu, err)
+	}
+	return err
+}
+
+// ecrireScelle écrit les entrées dans le fichier scellé chemin, qui doit être absent.
+func ecrireScelle(chemin string, cm *contrat.CleMagasin, entrees []contrat.Entree) error {
+	sc, err := (magasin.Fabrique{}).OuvrirScelle(chemin, cm)
+	if err != nil {
+		return err
+	}
+	return sc.Ajouter(entrees...)
+}
+
+// etatFichierTermes dit si le fichier termes existe et s'il commence par la marque scellée.
+func etatFichierTermes(chemin string) (existe, scelle bool, err error) {
+	f, err := os.Open(chemin)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	tete := make([]byte, len(marqueScellee))
+	n, lerr := io.ReadFull(f, tete)
+	if lerr != nil && !errors.Is(lerr, io.EOF) && !errors.Is(lerr, io.ErrUnexpectedEOF) {
+		lerr = errors.Join(lerr, f.Close())
+		return false, false, lerr
+	}
+	if cerr := f.Close(); cerr != nil {
+		return false, false, cerr
+	}
+	return true, string(tete[:n]) == marqueScellee, nil
+}
+
+// retirerSiPresent retire le fichier s'il existe ; un fichier absent n'est pas une erreur.
+func retirerSiPresent(chemin string) error {
+	if err := os.Remove(chemin); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func termesAjouter(args []string, erreur io.Writer) int {
@@ -176,7 +329,7 @@ func termesLister(args []string, sortie, erreur io.Writer) int {
 	if *etat == "" {
 		return usage(erreur, "--etat requis")
 	}
-	mag, err := ouvrirMagasin(*etat)
+	mag, err := ouvrirMagasinMaitresse(*etat)
 	if err != nil {
 		return rendre(erreur, err)
 	}
@@ -200,7 +353,7 @@ func termesRetirer(args []string, erreur io.Writer) int {
 	if *etat == "" || *libelle == "" {
 		return usage(erreur, "--etat et --libelle requis")
 	}
-	mag, err := ouvrirMagasin(*etat)
+	mag, err := ouvrirMagasinMaitresse(*etat)
 	if err != nil {
 		return rendre(erreur, err)
 	}
@@ -240,25 +393,47 @@ type tampon struct{ octets []byte }
 func (t *tampon) Octets(p []byte) { t.octets = append(t.octets, p...) }
 func (t *tampon) FinDeChamp()     {}
 
-// ouvrirImport lit la clé de l'état, en dérive l'empreinteur et ouvre le magasin.
+// ouvrirImport lit la clé de l'état, en dérive les sous-clés et ouvre le magasin.
 func ouvrirImport(etat string) (*importeur, error) {
 	var maitresse [contrat.CleOctets]byte
 	defer clear(maitresse[:])
 	if err := (cle.Fabrique{}).Ouvrir(filepath.Join(etat, nomCle)).Lire(&maitresse); err != nil {
 		return nil, err
 	}
-	cles := (empreinte.Fabrique{}).Deriver(&maitresse)
-	emp := (empreinte.Fabrique{}).Nouveau(cles)
+	fabrique := empreinte.Fabrique{}
+	cles := fabrique.Deriver(&maitresse)
+	emp := fabrique.Nouveau(cles)
 	cles = contrat.Cles{}
-	mag, err := ouvrirMagasin(etat)
+	cleMagasin := fabrique.DeriverMagasin(&maitresse)
+	mag, err := ouvrirMagasin(etat, &cleMagasin)
+	clear(cleMagasin[:])
 	if err != nil {
 		return nil, err
 	}
 	return &importeur{emp: emp, norm: (normal.Fabrique{}).Nouveau(), mag: mag}, nil
 }
 
-func ouvrirMagasin(etat string) (contrat.Magasin, error) {
-	return (magasin.Fabrique{}).Ouvrir(filepath.Join(etat, nomMagasin))
+func ouvrirMagasinMaitresse(etat string) (contrat.Magasin, error) {
+	cm, err := cleMagasinEtat(etat)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(cm[:])
+	return ouvrirMagasin(etat, &cm)
+}
+
+// cleMagasinEtat lit la clé maîtresse de l'état et rend la clé du magasin ; l'appelant l'efface.
+func cleMagasinEtat(etat string) (contrat.CleMagasin, error) {
+	var maitresse [contrat.CleOctets]byte
+	defer clear(maitresse[:])
+	if err := (cle.Fabrique{}).Ouvrir(filepath.Join(etat, nomCle)).Lire(&maitresse); err != nil {
+		return contrat.CleMagasin{}, err
+	}
+	return (empreinte.Fabrique{}).DeriverMagasin(&maitresse), nil
+}
+
+func ouvrirMagasin(etat string, cleMagasin *contrat.CleMagasin) (contrat.Magasin, error) {
+	return (magasin.Fabrique{}).OuvrirScelle(filepath.Join(etat, nomMagasin), cleMagasin)
 }
 
 // ajouter calcule les empreintes du lot puis l'ajoute en entier ou pas du tout.
@@ -461,21 +636,82 @@ func detruire(chemin string) error {
 	return errors.Join(err, os.Remove(chemin))
 }
 
-// signalerServeur envoie SIGHUP au service désigné par D/servir.pid, s'il vit.
-func signalerServeur(etat string) error {
-	octets, err := os.ReadFile(filepath.Join(etat, nomPID))
+// lirePID relit le descripteur depuis son début. vide distingue une publication
+// en cours d'un contenu invalide, qui reste ignoré comme auparavant.
+func lirePID(f *os.File) (pid int, vide bool, err error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return 0, false, err
+	}
+	octets, err := io.ReadAll(f)
+	if err != nil {
+		return 0, false, err
+	}
+	texte := strings.TrimSpace(string(octets))
+	if texte == "" {
+		return 0, true, nil
+	}
+	pid, convErr := strconv.Atoi(texte)
+	if convErr != nil || pid <= 1 {
+		return 0, false, nil
+	}
+	return pid, false, nil
+}
+
+func attendrePID(f *os.File) (int, error) {
+	limite := time.Now().Add(delaiPublicationPID)
+	for {
+		pid, vide, err := lirePID(f)
+		if err != nil || !vide {
+			return pid, err
+		}
+		reste := time.Until(limite)
+		if reste <= 0 {
+			return 0, nil
+		}
+		minuteur := time.NewTimer(min(intervalleLecturePID, reste))
+		<-minuteur.C
+	}
+}
+
+// signalerServeur envoie SIGHUP seulement si le verrou exclusif du fichier pid
+// reste détenu pendant toute la vérification. Un fichier non verrouillé est un
+// reliquat ; un contenu vide laisse une seconde à la publication du pid.
+func signalerServeur(etat string) (err error) {
+	f, err := os.OpenFile(filepath.Join(etat, nomPID), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(octets)))
-	if err != nil || pid <= 1 {
-		return nil
+	defer func() { err = errors.Join(err, f.Close()) }()
+
+	verr := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if verr == nil {
+		return syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	}
-	if err := syscall.Kill(pid, syscall.SIGHUP); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if !errors.Is(verr, syscall.EWOULDBLOCK) {
+		return verr
+	}
+	pid, err := attendrePID(f)
+	if err != nil || pid == 0 {
 		return err
+	}
+	processus, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, processus.Release()) }()
+
+	verr = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if verr == nil {
+		return syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	}
+	if !errors.Is(verr, syscall.EWOULDBLOCK) {
+		return verr
+	}
+	if serr := processus.Signal(syscall.SIGHUP); serr != nil && !errors.Is(serr, syscall.ESRCH) {
+		return serr
 	}
 	return nil
 }
